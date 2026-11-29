@@ -1,0 +1,120 @@
+LIBRARY dwmapi
+EXPORTS
+    DwmpDxGetWindowSharedSurface=Proxy_Ord_100 @100
+    DwmpDxUpdateWindowSharedSurface=Proxy_Ord_101 @101
+    DwmEnableComposition=Proxy_Ord_102 @102
+    Proxy_Ord_103 @103 NONAME
+    Proxy_Ord_104 @104 NONAME
+    Proxy_Ord_105 @105 NONAME
+    Proxy_Ord_106 @106 NONAME
+    Proxy_Ord_107 @107 NONAME
+    Proxy_Ord_108 @108 NONAME
+    Proxy_Ord_109 @109 NONAME
+    Proxy_Ord_110 @110 NONAME
+    DllCanUnloadNow=Proxy_Ord_111 @111
+    Proxy_Ord_112 @112 NONAME
+    Proxy_Ord_113 @113 NONAME
+    Proxy_Ord_114 @114 NONAME
+    DllGetClassObject=Proxy_Ord_115 @115
+    DwmAttachMilContent=Proxy_Ord_116 @116
+    DwmDefWindowProc=Proxy_Ord_117 @117
+    DwmDetachMilContent=Proxy_Ord_118 @118
+    DwmEnableBlurBehindWindow=Proxy_Ord_119 @119
+    DwmEnableMMCSS=Proxy_Ord_120 @120
+    DwmExtendFrameIntoClientArea=Proxy_Ord_121 @121
+    DwmFlush=Proxy_Ord_122 @122
+    DwmGetColorizationColor=Proxy_Ord_123 @123
+    Proxy_Ord_124 @124 NONAME
+    DwmGetCompositionTimingInfo=Proxy_Ord_125 @125
+    DwmGetGraphicsStreamClient=Proxy_Ord_126 @126
+    DwmpGetColorizationParameters=Proxy_Ord_127 @127
+    DwmpDxgiIsThreadDesktopComposited=Proxy_Ord_128 @128
+    DwmGetGraphicsStreamTransformHint=Proxy_Ord_129 @129
+    DwmGetTransportAttributes=Proxy_Ord_130 @130
+    DwmpSetColorizationParameters=Proxy_Ord_131 @131
+    Proxy_Ord_132 @132 NONAME
+    DwmGetUnmetTabRequirements=Proxy_Ord_133 @133
+    DwmGetWindowAttribute=Proxy_Ord_134 @134
+    DwmpRenderFlick=Proxy_Ord_135 @135
+    DwmpAllocateSecurityDescriptor=Proxy_Ord_136 @136
+    DwmpFreeSecurityDescriptor=Proxy_Ord_137 @137
+    Proxy_Ord_138 @138 NONAME
+    Proxy_Ord_139 @139 NONAME
+    Proxy_Ord_140 @140 NONAME
+    Proxy_Ord_141 @141 NONAME
+    Proxy_Ord_142 @142 NONAME
+    DwmpEnableDDASupport=Proxy_Ord_143 @143
+    Proxy_Ord_144 @144 NONAME
+    Proxy_Ord_145 @145 NONAME
+    DwmInvalidateIconicBitmaps=Proxy_Ord_146 @146
+    Proxy_Ord_147 @147 NONAME
+    Proxy_Ord_148 @148 NONAME
+    DwmIsCompositionEnabled=Proxy_Ord_149 @149
+    Proxy_Ord_150 @150 NONAME
+    Proxy_Ord_151 @151 NONAME
+    Proxy_Ord_152 @152 NONAME
+    Proxy_Ord_153 @153 NONAME
+    Proxy_Ord_154 @154 NONAME
+    Proxy_Ord_155 @155 NONAME
+    DwmTetherTextContact=Proxy_Ord_156 @156
+    Proxy_Ord_157 @157 NONAME
+    Proxy_Ord_158 @158 NONAME
+    Proxy_Ord_159 @159 NONAME
+    Proxy_Ord_160 @160 NONAME
+    Proxy_Ord_161 @161 NONAME
+    Proxy_Ord_162 @162 NONAME
+    Proxy_Ord_163 @163 NONAME
+    Proxy_Ord_164 @164 NONAME
+    Proxy_Ord_165 @165 NONAME
+    Proxy_Ord_166 @166 NONAME
+    Proxy_Ord_167 @167 NONAME
+    Proxy_Ord_168 @168 NONAME
+    Proxy_Ord_169 @169 NONAME
+    Proxy_Ord_170 @170 NONAME
+    Proxy_Ord_171 @171 NONAME
+    Proxy_Ord_172 @172 NONAME
+    Proxy_Ord_173 @173 NONAME
+    Proxy_Ord_174 @174 NONAME
+    Proxy_Ord_175 @175 NONAME
+    Proxy_Ord_176 @176 NONAME
+    Proxy_Ord_177 @177 NONAME
+    Proxy_Ord_178 @178 NONAME
+    Proxy_Ord_179 @179 NONAME
+    Proxy_Ord_180 @180 NONAME
+    Proxy_Ord_181 @181 NONAME
+    Proxy_Ord_182 @182 NONAME
+    DwmpUpdateProxyWindowForCapture=Proxy_Ord_183 @183
+    Proxy_Ord_184 @184 NONAME
+    Proxy_Ord_185 @185 NONAME
+    Proxy_Ord_186 @186 NONAME
+    Proxy_Ord_187 @187 NONAME
+    Proxy_Ord_188 @188 NONAME
+    Proxy_Ord_189 @189 NONAME
+    Proxy_Ord_190 @190 NONAME
+    Proxy_Ord_191 @191 NONAME
+    Proxy_Ord_192 @192 NONAME
+    Proxy_Ord_193 @193 NONAME
+    Proxy_Ord_194 @194 NONAME
+    Proxy_Ord_195 @195 NONAME
+    Proxy_Ord_196 @196 NONAME
+    Proxy_Ord_197 @197 NONAME
+    DwmModifyPreviousDxFrameDuration=Proxy_Ord_198 @198
+    Proxy_Ord_199 @199 NONAME
+    Proxy_Ord_200 @200 NONAME
+    Proxy_Ord_201 @201 NONAME
+    Proxy_Ord_202 @202 NONAME
+    Proxy_Ord_203 @203 NONAME
+    Proxy_Ord_204 @204 NONAME
+    DwmQueryThumbnailSourceSize=Proxy_Ord_205 @205
+    DwmRegisterThumbnail=Proxy_Ord_206 @206
+    DwmRenderGesture=Proxy_Ord_207 @207
+    DwmSetDxFrameDuration=Proxy_Ord_208 @208
+    DwmSetIconicLivePreviewBitmap=Proxy_Ord_209 @209
+    DwmSetIconicThumbnail=Proxy_Ord_210 @210
+    DwmSetPresentParameters=Proxy_Ord_211 @211
+    DwmSetWindowAttribute=Proxy_Ord_212 @212
+    DwmShowContact=Proxy_Ord_213 @213
+    DwmTetherContact=Proxy_Ord_214 @214
+    DwmTransitionOwnedWindow=Proxy_Ord_215 @215
+    DwmUnregisterThumbnail=Proxy_Ord_216 @216
+    DwmUpdateThumbnailProperties=Proxy_Ord_217 @217
