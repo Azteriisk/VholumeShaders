@@ -19,24 +19,25 @@ static void EnsureDirRecursive(const std::wstring& path) {
     CreateDirectoryW(path.c_str(), nullptr);
 }
 
-static std::wstring GetLogPath() {
+static std::wstring GetLogPath(const wchar_t* logFileName) {
+    const wchar_t* fname = (logFileName && logFileName[0]) ? logFileName : L"VholumeShaders.log";
     wchar_t localAppData[MAX_PATH] = {};
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData, MAX_PATH);
     if (n > 0 && n < MAX_PATH) {
         std::wstring dir = std::wstring(localAppData) + L"\\VHOLUME\\Saved\\Logs";
         EnsureDirRecursive(dir);
-        return dir + L"\\VholumeShaders.log";
+        return dir + L"\\" + fname;
     }
-    return L"VholumeShaders.log";
+    return fname;
 }
 
-void Init() {
+void Init(const wchar_t* logFileName) {
     std::lock_guard<std::mutex> lock(g_mtx);
     if (g_file) return;
-    std::wstring path = GetLogPath();
+    std::wstring path = GetLogPath(logFileName);
     g_file = _wfsopen(path.c_str(), L"w", _SH_DENYNO);
     if (g_file) {
-        fprintf(g_file, "=== VholumeShaders Mod Log ===\n");
+        fprintf(g_file, "=== VholumeShaders Log ===\n");
         fflush(g_file);
     }
 }

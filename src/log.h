@@ -2,7 +2,7 @@
 #include <cstdarg>
 
 namespace vs_log {
-    void Init();
+    void Init(const wchar_t* logFileName = L"VholumeShaders.log");
     void Shutdown();
     void Write(const char* fmt, ...);
 }

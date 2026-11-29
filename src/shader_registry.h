@@ -45,8 +45,11 @@ class ShaderRegistry {
 public:
     static ShaderRegistry& Get();
 
-    // Register built-in shaders and load saved INI state.
-    void Initialize();
+    // Register built-in shaders, discover external .hlsl files, and load saved INI state.
+    void Initialize(const std::wstring& customShadersDir = L"");
+
+    // Active external shaders directory.
+    std::wstring GetActiveShadersDir() const;
 
     // Register a new shader pass (call during Initialize).
     void RegisterShader(ShaderEffect effect);
@@ -82,6 +85,7 @@ public:
 private:
     ShaderRegistry() = default;
     std::vector<ShaderEffect> m_effects;
+    std::wstring m_activeShadersDir;
     bool m_applyBeforeHUD = true;
 };
 

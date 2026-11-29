@@ -221,17 +221,20 @@ ShaderRegistry& ShaderRegistry::Get() {
     return inst;
 }
 
-void ShaderRegistry::Initialize() {
+void ShaderRegistry::Initialize(const std::wstring& customShadersDir) {
+    std::wstring shadersDir = customShadersDir.empty() ? GetExternalShadersDir() : customShadersDir;
+    EnsureDirRecursive(shadersDir);
+
     {
         std::lock_guard<std::mutex> lock(g_regMtx);
         m_effects.clear();
+        m_activeShadersDir = shadersDir;
     }
     // Register built-in modular shaders here.
-    // Users can also drop custom .hlsl files directly into <GameBin>\VholumeShaders\shaders\.
+    // Users can also drop custom .hlsl files directly into the active shaders directory.
     RegisterShader(MakePixelationShader());
 
     // Discover external custom .hlsl shaders and overrides
-    std::wstring shadersDir = GetExternalShadersDir();
     std::wstring pattern = shadersDir + L"\\*.hlsl";
     WIN32_FIND_DATAW fd{};
     HANDLE hFind = FindFirstFileW(pattern.c_str(), &fd);
@@ -287,6 +290,11 @@ void ShaderRegistry::Initialize() {
 
     LoadConfig();
     VSLOG("ShaderRegistry initialized with %zu shader(s).", Count());
+}
+
+std::wstring ShaderRegistry::GetActiveShadersDir() const {
+    std::lock_guard<std::mutex> lock(g_regMtx);
+    return m_activeShadersDir;
 }
 
 void ShaderRegistry::RegisterShader(ShaderEffect effect) {
