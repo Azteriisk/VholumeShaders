@@ -6,7 +6,9 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 
 namespace vs_shaders {
 
@@ -32,7 +34,7 @@ static std::wstring GetConfigPath() {
     return L"VholumeShaders.ini";
 }
 
-static std::wstring GetExternalShaderPath(const std::string& id) {
+static std::wstring GetExternalShadersDir() {
     wchar_t modPath[MAX_PATH] = {};
     HMODULE self = nullptr;
     GetModuleHandleExW(
@@ -42,8 +44,176 @@ static std::wstring GetExternalShaderPath(const std::string& id) {
     std::wstring dir(modPath);
     auto slash = dir.find_last_of(L"\\/");
     if (slash != std::wstring::npos) dir = dir.substr(0, slash);
-    std::wstring wid(id.begin(), id.end());
-    return dir + L"\\VholumeShaders\\shaders\\" + wid + L".hlsl";
+    std::wstring shadersDir = dir + L"\\VholumeShaders\\shaders";
+    EnsureDirRecursive(shadersDir);
+    return shadersDir;
+}
+
+static uint64_t GetFileWriteTime64(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA fad{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return 0;
+    return (static_cast<uint64_t>(fad.ftLastWriteTime.dwHighDateTime) << 32) |
+           static_cast<uint64_t>(fad.ftLastWriteTime.dwLowDateTime);
+}
+
+static bool ReadFileText(const std::wstring& path, std::string& out) {
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs.is_open()) return false;
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    out = ss.str();
+    if (out.size() >= 3 &&
+        static_cast<unsigned char>(out[0]) == 0xEF &&
+        static_cast<unsigned char>(out[1]) == 0xBB &&
+        static_cast<unsigned char>(out[2]) == 0xBF) {
+        out.erase(0, 3);
+    }
+    return true;
+}
+
+static std::string Trim(std::string s) {
+    auto isSpace = [](unsigned char c) { return std::isspace(c) != 0; };
+    while (!s.empty() && isSpace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    while (!s.empty() && isSpace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    return s;
+}
+
+static std::string ToUpperAscii(std::string s) {
+    for (char& c : s) {
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+static bool EqualsIgnoreCase(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) !=
+            std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static std::string WideToUtf8Ascii(const std::wstring& w) {
+    std::string s;
+    s.reserve(w.size());
+    for (wchar_t ch : w) {
+        s.push_back(ch < 128 ? static_cast<char>(ch) : '_');
+    }
+    return s;
+}
+
+static bool ParseBoolValue(const std::string& v) {
+    std::string lower = v;
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return (lower == "1" || lower == "true" || lower == "yes" || lower == "on");
+}
+
+static void ParseExternalShaderMetadata(
+    const std::string& hlsl,
+    const std::string& fileStem,
+    ShaderEffect& outFx,
+    bool& outHasExplicitName,
+    bool& outHasExplicitOrder,
+    bool& outHasExplicitParams)
+{
+    outFx = ShaderEffect{};
+    outFx.id = fileStem;
+    std::string defaultName = ToUpperAscii(fileStem);
+    std::replace(defaultName.begin(), defaultName.end(), '_', ' ');
+    outFx.toggleLabel = defaultName;
+    outFx.hlslSource = hlsl;
+    outFx.order = 100;
+    outFx.defaultEnabled = false;
+    outFx.enabled = false;
+
+    outHasExplicitName = false;
+    outHasExplicitOrder = false;
+    outHasExplicitParams = false;
+
+    std::istringstream iss(hlsl);
+    std::string line;
+    while (std::getline(iss, line)) {
+        std::string t = Trim(line);
+        if (t.size() < 3 || t[0] != '/' || t[1] != '/') continue;
+        std::string body = Trim(t.substr(2));
+        if (body.empty() || body[0] != '@') continue;
+
+        auto colon = body.find(':');
+        if (colon == std::string::npos) continue;
+
+        std::string directive = Trim(body.substr(1, colon - 1));
+        std::string rest = Trim(body.substr(colon + 1));
+
+        if (EqualsIgnoreCase(directive, "id")) {
+            if (!rest.empty()) outFx.id = rest;
+        } else if (EqualsIgnoreCase(directive, "name")) {
+            if (!rest.empty()) {
+                outFx.toggleLabel = rest;
+                outHasExplicitName = true;
+            }
+        } else if (EqualsIgnoreCase(directive, "order")) {
+            if (!rest.empty()) {
+                outFx.order = std::atoi(rest.c_str());
+                outHasExplicitOrder = true;
+            }
+        } else if (EqualsIgnoreCase(directive, "default_enabled")) {
+            outFx.defaultEnabled = ParseBoolValue(rest);
+            outFx.enabled = outFx.defaultEnabled;
+        } else if (EqualsIgnoreCase(directive, "param")) {
+            if (outFx.params.size() >= kMaxParamsPerShader) continue;
+
+            std::vector<std::string> parts;
+            size_t start = 0;
+            while (start <= rest.size()) {
+                size_t bar = rest.find('|', start);
+                if (bar == std::string::npos) {
+                    parts.push_back(Trim(rest.substr(start)));
+                    break;
+                }
+                parts.push_back(Trim(rest.substr(start, bar - start)));
+                start = bar + 1;
+            }
+            if (parts.size() < 2 || parts[0].empty()) continue;
+
+            ShaderFloatParam p;
+            p.id = parts[0];
+            p.label = parts[1].empty() ? ToUpperAscii(parts[0]) : parts[1];
+            p.minValue = 0.0f;
+            p.maxValue = 1.0f;
+            p.defaultValue = 0.5f;
+            p.stepSize = 0.01f;
+            p.decimals = 2;
+
+            for (size_t k = 2; k < parts.size(); ++k) {
+                auto eq = parts[k].find('=');
+                if (eq == std::string::npos) continue;
+                std::string key = Trim(parts[k].substr(0, eq));
+                std::string val = Trim(parts[k].substr(eq + 1));
+                if (EqualsIgnoreCase(key, "default")) {
+                    p.defaultValue = static_cast<float>(std::atof(val.c_str()));
+                } else if (EqualsIgnoreCase(key, "min")) {
+                    p.minValue = static_cast<float>(std::atof(val.c_str()));
+                } else if (EqualsIgnoreCase(key, "max")) {
+                    p.maxValue = static_cast<float>(std::atof(val.c_str()));
+                } else if (EqualsIgnoreCase(key, "step")) {
+                    p.stepSize = static_cast<float>(std::atof(val.c_str()));
+                } else if (EqualsIgnoreCase(key, "suffix")) {
+                    p.unitSuffix = val;
+                } else if (EqualsIgnoreCase(key, "decimals")) {
+                    p.decimals = std::atoi(val.c_str());
+                }
+            }
+
+            if (p.maxValue < p.minValue) std::swap(p.minValue, p.maxValue);
+            p.defaultValue = std::clamp(p.defaultValue, p.minValue, p.maxValue);
+            p.value = p.defaultValue;
+            outFx.params.push_back(std::move(p));
+            outHasExplicitParams = true;
+        }
+    }
 }
 
 ShaderRegistry& ShaderRegistry::Get() {
@@ -57,9 +227,63 @@ void ShaderRegistry::Initialize() {
         m_effects.clear();
     }
     // Register built-in modular shaders here.
-    // To add new styling/shader options in the future, simply create a new
-    // header under src/shaders/ and call RegisterShader(MakeYourShader()).
+    // Users can also drop custom .hlsl files directly into <GameBin>\VholumeShaders\shaders\.
     RegisterShader(MakePixelationShader());
+
+    // Discover external custom .hlsl shaders and overrides
+    std::wstring shadersDir = GetExternalShadersDir();
+    std::wstring pattern = shadersDir + L"\\*.hlsl";
+    WIN32_FIND_DATAW fd{};
+    HANDLE hFind = FindFirstFileW(pattern.c_str(), &fd);
+    if (hFind != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            std::wstring fname(fd.cFileName);
+            if (fname.empty() || fname[0] == L'_') continue;
+
+            std::wstring fullPath = shadersDir + L"\\" + fname;
+            std::string hlsl;
+            if (!ReadFileText(fullPath, hlsl) || hlsl.empty()) continue;
+
+            std::wstring wstem = fname;
+            auto dot = wstem.find_last_of(L'.');
+            if (dot != std::wstring::npos) wstem = wstem.substr(0, dot);
+            std::string fileStem = WideToUtf8Ascii(wstem);
+
+            ShaderEffect parsed;
+            bool hasName = false, hasOrder = false, hasParams = false;
+            ParseExternalShaderMetadata(hlsl, fileStem, parsed, hasName, hasOrder, hasParams);
+            parsed.externalPath = fullPath;
+            parsed.lastWriteTime = GetFileWriteTime64(fullPath);
+
+            std::lock_guard<std::mutex> lock(g_regMtx);
+            auto it = std::find_if(m_effects.begin(), m_effects.end(), [&](const ShaderEffect& e) {
+                return EqualsIgnoreCase(e.id, parsed.id);
+            });
+            if (it != m_effects.end()) {
+                it->hlslSource = std::move(parsed.hlslSource);
+                it->externalPath = std::move(parsed.externalPath);
+                it->lastWriteTime = parsed.lastWriteTime;
+                if (hasName) it->toggleLabel = std::move(parsed.toggleLabel);
+                if (hasOrder) it->order = parsed.order;
+                if (hasParams) it->params = std::move(parsed.params);
+                VSLOG("External HLSL override loaded for '%s'", it->id.c_str());
+            } else {
+                VSLOG("Registered external custom shader '%s' (%s) with %zu param(s)",
+                    parsed.id.c_str(), parsed.toggleLabel.c_str(), parsed.params.size());
+                m_effects.push_back(std::move(parsed));
+            }
+        } while (FindNextFileW(hFind, &fd));
+        FindClose(hFind);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_regMtx);
+        std::stable_sort(m_effects.begin(), m_effects.end(), [](const ShaderEffect& a, const ShaderEffect& b) {
+            if (a.order != b.order) return a.order < b.order;
+            return a.id < b.id;
+        });
+    }
 
     LoadConfig();
     VSLOG("ShaderRegistry initialized with %zu shader(s).", Count());
@@ -165,6 +389,7 @@ void ShaderRegistry::GetRenderSnapshot(std::vector<ShaderPassSnapshot>& outPasse
         ShaderPassSnapshot snap;
         snap.shaderIndex = i;
         snap.enabled = true;
+        snap.generation = fx.generation;
         for (size_t j = 0; j < fx.params.size() && j < kMaxParamsPerShader; ++j) {
             snap.params[j] = fx.params[j].value;
         }
@@ -175,17 +400,29 @@ void ShaderRegistry::GetRenderSnapshot(std::vector<ShaderPassSnapshot>& outPasse
 std::string ShaderRegistry::GetResolvedHLSL(size_t index) const {
     std::lock_guard<std::mutex> lock(g_regMtx);
     if (index >= m_effects.size()) return {};
-    const auto& fx = m_effects[index];
+    return m_effects[index].hlslSource;
+}
 
-    std::wstring extPath = GetExternalShaderPath(fx.id);
-    std::ifstream ifs(extPath, std::ios::binary);
-    if (ifs.is_open()) {
-        std::ostringstream ss;
-        ss << ifs.rdbuf();
-        VSLOG("Loaded external HLSL override for '%s'", fx.id.c_str());
-        return ss.str();
+void ShaderRegistry::CheckHotReloads() {
+    static ULONGLONG s_lastCheckMs = 0;
+    ULONGLONG now = GetTickCount64();
+    if (now - s_lastCheckMs < 1000) return;
+    s_lastCheckMs = now;
+
+    std::lock_guard<std::mutex> lock(g_regMtx);
+    for (auto& fx : m_effects) {
+        if (fx.externalPath.empty()) continue;
+        uint64_t wt = GetFileWriteTime64(fx.externalPath);
+        if (wt != 0 && wt != fx.lastWriteTime) {
+            std::string newSrc;
+            if (ReadFileText(fx.externalPath, newSrc) && !newSrc.empty()) {
+                fx.hlslSource = std::move(newSrc);
+                fx.lastWriteTime = wt;
+                fx.generation++;
+                VSLOG("Hot-reloaded external HLSL '%s' (gen %u)", fx.id.c_str(), fx.generation);
+            }
+        }
     }
-    return fx.hlslSource;
 }
 
 bool ShaderRegistry::ApplyBeforeHUD() const {

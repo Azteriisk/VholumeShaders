@@ -19,7 +19,7 @@ VSOut VSMain(uint vid : SV_VertexID) {
 }
 )HLSL";
 
-// Built-in Shader #1: Lethal Company-style Crisp Pixelation
+// Built-in Shader #1: Crisp Pixelation
 // Renders the 3D scene onto a resolution-independent low-res pixel grid using
 // crisp nearest-neighbor cell-center sampling (zero bilinear blur).
 inline constexpr const char* kPixelationPS = R"HLSL(
@@ -30,7 +30,7 @@ cbuffer ShaderParams : register(b0) {
     float  Pad0;
     float  Pad1;
     float  Pad2;
-    float4 Params0; // x=TargetHeight (144..720), y/z/w unused
+    float4 Params0; // x=TargetHeight (36..1080), y/z/w unused
     float4 Params1;
 };
 
@@ -44,7 +44,7 @@ struct VSOut {
 };
 
 float4 PSMain(VSOut input) : SV_TARGET {
-    float targetH = clamp(Params0.x, 64.0, ViewportSize.y);
+    float targetH = clamp(Params0.x, 16.0, ViewportSize.y);
     float aspect  = ViewportSize.x / max(ViewportSize.y, 1.0);
     float2 grid   = max(floor(float2(targetH * aspect, targetH) + 0.5), float2(1.0, 1.0));
 
@@ -61,16 +61,17 @@ inline ShaderEffect MakePixelationShader() {
     fx.id = "Pixelation";
     fx.toggleLabel = "PIXELATION";
     fx.hlslSource = kPixelationPS;
+    fx.order = 10;
     fx.defaultEnabled = false;
     fx.enabled = false;
 
     ShaderFloatParam res;
     res.id = "PixelResolution";
     res.label = "PIXEL RESOLUTION";
-    res.defaultValue = 480.0f; // ~853x480 on 16:9 (very close to Lethal Company's 860x520)
-    res.minValue = 144.0f;     // chunky PS1 / retro
-    res.maxValue = 720.0f;     // crisp subtle pixelation
-    res.stepSize = 12.0f;
+    res.defaultValue = 144.0f; // chunky retro sweet spot
+    res.minValue = 36.0f;      // ultra-chunky mosaic (64x36 on 16:9)
+    res.maxValue = 1080.0f;    // subtle pixelation up to native 1080p
+    res.stepSize = 6.0f;
     res.unitSuffix = "p";
     res.decimals = 0;
     res.value = res.defaultValue;

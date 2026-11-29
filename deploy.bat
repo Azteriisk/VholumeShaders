@@ -30,4 +30,15 @@ if not defined GAME_DIR (
 set "GAME_BIN=%GAME_DIR%\VHOLUME\Binaries\Win64"
 copy /Y "build\dwmapi.dll" "%GAME_BIN%\dwmapi.dll" || exit /b 1
 echo Deployed dwmapi.dll to "%GAME_BIN%\dwmapi.dll"
+
+set "SHADERS_OUT=%GAME_BIN%\VholumeShaders\shaders"
+if not exist "%SHADERS_OUT%" mkdir "%SHADERS_OUT%"
+
+for %%F in ("shaders\*.hlsl") do (
+    set "FNAME=%%~nxF"
+    if not "!FNAME:~0,1!"=="_" (
+        copy /Y "%%~fF" "%SHADERS_OUT%\!FNAME!" >nul
+        echo Deployed custom shader: !FNAME!
+    )
+)
 endlocal

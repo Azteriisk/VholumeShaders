@@ -99,6 +99,7 @@ struct D3D11State {
 
     ComPtr<ID3D11VertexShader> fullscreenVS;
     std::vector<ComPtr<ID3D11PixelShader>> pixelShaders;
+    std::vector<uint32_t> compiledGen;
 
     ComPtr<ID3D11Buffer> cb;
     ComPtr<ID3D11SamplerState> pointSampler;
@@ -132,6 +133,7 @@ struct D3D11State {
     void ReleaseAll() {
         ReleaseSizeDependent();
         pixelShaders.clear();
+        compiledGen.clear();
         fullscreenVS.Reset();
         cb.Reset();
         pointSampler.Reset();
@@ -164,6 +166,7 @@ struct D3D11State {
         auto& reg = vs_shaders::ShaderRegistry::Get();
         size_t count = reg.Count();
         pixelShaders.resize(count);
+        compiledGen.assign(count, 0);
         for (size_t i = 0; i < count; ++i) {
             std::string hlsl = reg.GetResolvedHLSL(i);
             ComPtr<ID3DBlob> psBlob;
@@ -254,9 +257,35 @@ struct D3D11State {
         return true;
     }
 
+    void EnsureShaderCompiled(size_t idx, uint32_t targetGen) {
+        if (idx >= pixelShaders.size()) {
+            pixelShaders.resize(idx + 1);
+            compiledGen.resize(idx + 1, UINT32_MAX);
+        }
+        if (compiledGen[idx] == targetGen) return;
+
+        std::string hlsl = vs_shaders::ShaderRegistry::Get().GetResolvedHLSL(idx);
+        ComPtr<ID3DBlob> psBlob;
+        if (CompileShaderBlob(hlsl, "PSMain", "ps_5_0", psBlob)) {
+            ComPtr<ID3D11PixelShader> newPS;
+            HRESULT hr = device->CreatePixelShader(
+                psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, newPS.GetAddressOf());
+            if (SUCCEEDED(hr)) {
+                pixelShaders[idx] = std::move(newPS);
+                VSLOG("D3D11 hot-recompiled shader #%zu (gen %u)", idx, targetGen);
+            } else {
+                VSLOG("D3D11 CreatePixelShader #%zu failed hr=0x%08X", idx, static_cast<unsigned>(hr));
+            }
+        }
+        compiledGen[idx] = targetGen;
+    }
+
     void Apply(IDXGISwapChain* sc, const char* phaseTag) {
+        auto& reg = vs_shaders::ShaderRegistry::Get();
+        reg.CheckHotReloads();
+
         std::vector<vs_shaders::ShaderPassSnapshot> passes;
-        vs_shaders::ShaderRegistry::Get().GetRenderSnapshot(passes);
+        reg.GetRenderSnapshot(passes);
         if (passes.empty()) return;
 
         ComPtr<ID3D11Texture2D> backBuf;
@@ -265,6 +294,10 @@ struct D3D11State {
         ComPtr<ID3D11Device> dev;
         backBuf->GetDevice(dev.GetAddressOf());
         if (!EnsureInitialized(dev.Get())) return;
+
+        for (const auto& pass : passes) {
+            EnsureShaderCompiled(pass.shaderIndex, pass.generation);
+        }
 
         D3D11_TEXTURE2D_DESC bbDesc{};
         backBuf->GetDesc(&bbDesc);
@@ -456,6 +489,7 @@ struct D3D12State {
     ComPtr<ID3DBlob> vsBlob;
     std::vector<ComPtr<ID3DBlob>> psBlobs;
     std::vector<ComPtr<ID3D12PipelineState>> psos;
+    std::vector<uint32_t> compiledGen;
 
     ComPtr<ID3D12DescriptorHeap> srvHeap; // 2 SRVs (pingTex[0], pingTex[1])
     ComPtr<ID3D12DescriptorHeap> rtvHeap; // 2 ping RTVs + up to 8 swapchain backbuffer RTVs
@@ -495,6 +529,7 @@ struct D3D12State {
     void ReleaseAll() {
         ReleaseSizeDependent();
         psBlobs.clear();
+        compiledGen.clear();
         vsBlob.Reset();
         rootSig.Reset();
         srvHeap.Reset();
@@ -530,6 +565,7 @@ struct D3D12State {
         if (!CompileShaderBlob(vs_shaders::kFullscreenVS, "VSMain", "vs_5_0", vsBlob)) return false;
         auto& reg = vs_shaders::ShaderRegistry::Get();
         psBlobs.resize(reg.Count());
+        compiledGen.assign(reg.Count(), 0);
         for (size_t i = 0; i < reg.Count(); ++i) {
             CompileShaderBlob(reg.GetResolvedHLSL(i), "PSMain", "ps_5_0", psBlobs[i]);
         }
@@ -683,8 +719,11 @@ struct D3D12State {
     }
 
     void Apply(IDXGISwapChain* sc) {
+        auto& reg = vs_shaders::ShaderRegistry::Get();
+        reg.CheckHotReloads();
+
         std::vector<vs_shaders::ShaderPassSnapshot> passes;
-        vs_shaders::ShaderRegistry::Get().GetRenderSnapshot(passes);
+        reg.GetRenderSnapshot(passes);
         if (passes.empty() || !queue) return;
 
         ComPtr<IDXGISwapChain3> sc3;
@@ -697,6 +736,36 @@ struct D3D12State {
         ID3D12Resource* bb = backBuffers[bbIdx].Get();
 
         WaitGPU();
+
+        for (const auto& pass : passes) {
+            size_t idx = pass.shaderIndex;
+            if (idx < compiledGen.size() && compiledGen[idx] != pass.generation) {
+                std::string hlsl = reg.GetResolvedHLSL(idx);
+                ComPtr<ID3DBlob> newBlob;
+                if (CompileShaderBlob(hlsl, "PSMain", "ps_5_0", newBlob)) {
+                    D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
+                    psoDesc.pRootSignature = rootSig.Get();
+                    psoDesc.VS = { vsBlob->GetBufferPointer(), vsBlob->GetBufferSize() };
+                    psoDesc.PS = { newBlob->GetBufferPointer(), newBlob->GetBufferSize() };
+                    psoDesc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+                    psoDesc.SampleMask = UINT_MAX;
+                    psoDesc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+                    psoDesc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+                    psoDesc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+                    psoDesc.NumRenderTargets = 1;
+                    psoDesc.RTVFormats[0] = format;
+                    psoDesc.SampleDesc.Count = 1;
+                    ComPtr<ID3D12PipelineState> newPSO;
+                    if (SUCCEEDED(device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(newPSO.GetAddressOf())))) {
+                        psBlobs[idx] = std::move(newBlob);
+                        psos[idx] = std::move(newPSO);
+                        VSLOG("D3D12 hot-recompiled shader #%zu (gen %u)", idx, pass.generation);
+                    }
+                }
+                compiledGen[idx] = pass.generation;
+            }
+        }
+
         cmdAlloc->Reset();
         cmdList->Reset(cmdAlloc.Get(), nullptr);
 

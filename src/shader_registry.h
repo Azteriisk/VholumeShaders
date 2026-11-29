@@ -24,15 +24,20 @@ struct ShaderEffect {
     std::string id;          // Unique identifier + INI section + optional external .hlsl filename
     std::string toggleLabel; // Native Settings UI checkbox label, e.g. "PIXELATION"
     std::string hlslSource;  // Embedded HLSL pixel shader source (PSMain)
+    int order = 100;             // Execution & Settings UI sort order (lower runs first)
     bool defaultEnabled = false;
     bool enabled = false;
     std::vector<ShaderFloatParam> params;
+    std::wstring externalPath;   // Populated when loaded/overridden from an external .hlsl file
+    uint64_t lastWriteTime = 0;  // FILETIME packed into uint64 for live hot-reload checks
+    uint32_t generation = 0;     // Incremented whenever external HLSL hot-reloads
 };
 
 // Lightweight lock-free-friendly snapshot copied each frame for the Render Thread.
 struct ShaderPassSnapshot {
     size_t shaderIndex = 0;
     bool enabled = false;
+    uint32_t generation = 0;
     std::array<float, kMaxParamsPerShader> params = {};
 };
 
@@ -63,6 +68,9 @@ public:
 
     // Resolve HLSL source (checks external VholumeShaders\shaders\<id>.hlsl first, falls back to embedded).
     std::string GetResolvedHLSL(size_t index) const;
+
+    // Poll external .hlsl modification timestamps (throttled to ~1 Hz); bumps generation on change.
+    void CheckHotReloads();
 
     // INI persistence (%LOCALAPPDATA%\VHOLUME\Saved\Config\Windows\VholumeShaders.ini).
     void LoadConfig();
