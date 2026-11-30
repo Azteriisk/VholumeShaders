@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <tlhelp32.h>
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -193,6 +194,83 @@ static bool IsVholumeProcess(DWORD pid) {
     }
     CloseHandle(hProc);
     return match;
+}
+
+// ============================================================================
+// Steam Launch Option Wrapper Support (--launch %command%)
+// ============================================================================
+bool IsVholumeShippingProcessRunning() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    bool found = false;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, L"VHOLUME-Win64-Shipping.exe") == 0) {
+                found = true;
+                break;
+            }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+void ParseLaunchOptions(bool& outLaunchMode, bool& outShowPanel,
+                        std::wstring& outChildCmdLine, std::wstring& outChildWorkDir) {
+    outLaunchMode = false;
+    outShowPanel = false;
+    outChildCmdLine.clear();
+    outChildWorkDir.clear();
+
+    const wchar_t* p = GetCommandLineW();
+    if (!p) return;
+
+    // Skip argv[0] (quoted or unquoted)
+    if (*p == L'"') {
+        ++p;
+        while (*p && *p != L'"') ++p;
+        if (*p) ++p;
+    } else {
+        while (*p && *p != L' ' && *p != L'\t') ++p;
+    }
+
+    while (*p) {
+        while (*p == L' ' || *p == L'\t') ++p;
+        if (!*p) break;
+        const wchar_t* tokStart = p;
+        while (*p && *p != L' ' && *p != L'\t') ++p;
+        std::wstring tok(tokStart, p);
+
+        if (_wcsicmp(tok.c_str(), L"--show-panel") == 0) {
+            outShowPanel = true;
+        } else if (_wcsicmp(tok.c_str(), L"--launch") == 0) {
+            while (*p == L' ' || *p == L'\t') ++p;
+            outChildCmdLine = p; // preserve Steam's %command% verbatim (quotes + extra args)
+            outLaunchMode = !outChildCmdLine.empty();
+            break;
+        }
+    }
+
+    if (outLaunchMode) {
+        std::wstring exe;
+        if (outChildCmdLine[0] == L'"') {
+            size_t end = outChildCmdLine.find(L'"', 1);
+            exe = outChildCmdLine.substr(1, end == std::wstring::npos ? std::wstring::npos : end - 1);
+        } else {
+            size_t end = outChildCmdLine.find_first_of(L" \t");
+            exe = outChildCmdLine.substr(0, end);
+        }
+        size_t slash = exe.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) {
+            std::wstring dir = exe.substr(0, slash);
+            DWORD attr = GetFileAttributesW(dir.c_str());
+            if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                outChildWorkDir = dir;
+            }
+        }
+    }
 }
 
 GameWindowInfo FindVholumeWindow() {
@@ -992,6 +1070,37 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     vs_shaders::ShaderRegistry::Get().Initialize(g_shadersDir);
     VSLOG("VholumeOverlay started. Active shaders dir: %ls", g_shadersDir.c_str());
 
+    bool launchMode = false;
+    bool showPanelFlag = false;
+    std::wstring childCmdLine;
+    std::wstring childWorkDir;
+    ParseLaunchOptions(launchMode, showPanelFlag, childCmdLine, childWorkDir);
+
+    HANDLE launchedProc = nullptr;
+    ULONGLONG launchStartMs = GetTickCount64();
+    if (launchMode) {
+        VSLOG("Steam launch-option mode: --launch %ls (workdir=%ls, show-panel=%d)",
+            childCmdLine.c_str(), childWorkDir.empty() ? L"<inherited>" : childWorkDir.c_str(),
+            showPanelFlag ? 1 : 0);
+
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        std::vector<wchar_t> mutableCmd(childCmdLine.begin(), childCmdLine.end());
+        mutableCmd.push_back(L'\0');
+        const wchar_t* workDirPtr = childWorkDir.empty() ? nullptr : childWorkDir.c_str();
+
+        // Plain CreateProcessW: inherits Steam's environment, no suspension, no injection.
+        if (CreateProcessW(nullptr, mutableCmd.data(), nullptr, nullptr, FALSE, 0,
+                           nullptr, workDirPtr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            launchedProc = pi.hProcess;
+            VSLOG("Launched game process OK (pid=%lu)", pi.dwProcessId);
+        } else {
+            VSLOG("ERROR: CreateProcessW failed for launch command (err=%lu)", GetLastError());
+        }
+    }
+
     g_bgBrush = CreateSolidBrush(kBgColor);
     g_fontNormal = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
@@ -1057,7 +1166,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         return 1;
     }
 
-    ShowWindow(g_controlHwnd, nCmdShow);
+    if (launchMode) {
+        // Stay out of the way when launched from Steam; F9 opens the panel anytime.
+        ShowWindow(g_controlHwnd, showPanelFlag ? SW_SHOWNOACTIVATE : SW_HIDE);
+    } else {
+        ShowWindow(g_controlHwnd, nCmdShow);
+    }
     UpdateWindow(g_controlHwnd);
 
     MSG msg{};
@@ -1065,6 +1179,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     bool overlayVisible = false;
     RECT lastOvRect = {};
     ULONGLONG lastGamePollMs = 0;
+    ULONGLONG lastLaunchCheckMs = 0;
+    bool sawShipping = false;
     GameWindowInfo cachedGameWin;
 
     while (running) {
@@ -1082,6 +1198,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         if (now - lastGamePollMs >= 200) {
             lastGamePollMs = now;
             cachedGameWin = FindVholumeWindow();
+        }
+
+        if (launchMode && now - lastLaunchCheckMs >= 500) {
+            lastLaunchCheckMs = now;
+            bool shippingAlive = IsVholumeShippingProcessRunning();
+            if (shippingAlive) sawShipping = true;
+            bool launcherExited = (!launchedProc) || (WaitForSingleObject(launchedProc, 0) == WAIT_OBJECT_0);
+
+            if (sawShipping && !shippingAlive && launcherExited) {
+                VSLOG("VHOLUME exited; closing overlay so Steam returns to 'Play'.");
+                running = false;
+            } else if (!sawShipping && launcherExited && (now - launchStartMs) > 20000) {
+                VSLOG("Launched process exited and VHOLUME never appeared within 20s; exiting.");
+                running = false;
+            }
+            if (!running) break;
         }
 
         auto& reg = vs_shaders::ShaderRegistry::Get();
@@ -1136,6 +1268,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
     UnregisterHotKey(g_controlHwnd, kHotkeyToggleOverlay);
     UnregisterHotKey(g_controlHwnd, kHotkeyTogglePanel);
+    if (launchedProc) CloseHandle(launchedProc);
     g_engine.Shutdown();
     DestroyWindow(g_overlayHwnd);
     if (g_fontNormal) DeleteObject(g_fontNormal);
